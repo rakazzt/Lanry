@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Icon } from '@iconify/react';
 import { toast } from 'react-hot-toast';
 import ChapterEditor from './ChapterEditor';
@@ -40,20 +40,16 @@ export default function ChapterEditForm({
     ageRating: 'EVERYONE' as 'EVERYONE' | 'TEEN' | 'MATURE',
   });
 
-  useEffect(() => {
-    if (chapterId) {
-      fetchChapterDetails();
-    } else {
-      setIsLoading(false);
+  const fetchChapterDetails = useCallback(async () => {
+    if (!chapterId) {
+      return;
     }
-  }, [chapterId]);
 
-  const fetchChapterDetails = async () => {
     try {
       setIsLoading(true);
       const chapters = await authorChapterService.fetchNovelChapters(novelId, userId, true);
       const chapter = chapters.find(ch => ch.id === chapterId);
-      
+
       if (chapter) {
         setFormData({
           chapterNumber: chapter.chapter_number.toString(),
@@ -73,7 +69,15 @@ export default function ChapterEditForm({
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [chapterId, novelId, userId]);
+
+  useEffect(() => {
+    if (chapterId) {
+      void fetchChapterDetails();
+    } else {
+      setIsLoading(false);
+    }
+  }, [chapterId, fetchChapterDetails]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -216,6 +220,7 @@ export default function ChapterEditForm({
               authorThoughts={formData.authorThoughts}
               onAuthorThoughtsChange={(thoughts) => setFormData(prev => ({ ...prev, authorThoughts: thoughts }))}
               className={isExpanded ? 'flex-1' : ''}
+              userId={userId}
             />
           </div>
 
