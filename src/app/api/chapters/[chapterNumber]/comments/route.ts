@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
 import { cookies } from 'next/headers';
 import { generateUUID } from '@/lib/utils';
+import { enforceRateLimit } from '@/lib/rate-limit';
 
 export async function GET(
   request: Request,
@@ -50,7 +51,28 @@ export async function POST(
     }
 
     const chapterNumber = parseInt(params.chapterNumber);
+    if (Number.isNaN(chapterNumber)) {
+      return NextResponse.json({ error: 'Invalid chapter number' }, { status: 400 });
+    }
+
+    const rateLimitResponse = await enforceRateLimit({
+      request,
+      identifier: 'chapter-comments:create',
+      userId: session.user.id,
+      ipLimit: { limit: 20, window: 60 },
+      userLimit: { limit: 10, window: 60 },
+      metadata: { chapterNumber, type: 'comment' },
+    });
+
+    if (rateLimitResponse) {
+      return rateLimitResponse;
+    }
+
     const { paragraphId, content, novelId } = await request.json();
+
+    if (!paragraphId || !content || !novelId) {
+      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    }
 
     // Generate a UUID using globalThis.crypto
     const commentId = generateUUID();
