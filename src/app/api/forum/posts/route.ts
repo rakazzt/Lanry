@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
 import { cookies } from 'next/headers';
+import { enforceRateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +38,19 @@ export async function POST(request: Request) {
         JSON.stringify({ error: 'Missing required fields' }),
         { status: 400 }
       );
+    }
+
+    const rateLimitResponse = await enforceRateLimit({
+      request,
+      identifier: 'forum-posts:create',
+      userId: user.id,
+      ipLimit: { limit: 25, window: 60 },
+      userLimit: { limit: 12, window: 60 },
+      metadata: { threadId },
+    });
+
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     // Check if thread exists and is not locked

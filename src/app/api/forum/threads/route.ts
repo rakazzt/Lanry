@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
 import { cookies } from 'next/headers';
 import { forumService } from '@/services/forumService';
+import { enforceRateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +38,19 @@ export async function POST(request: Request) {
         JSON.stringify({ error: 'Missing required fields' }),
         { status: 400 }
       );
+    }
+
+    const rateLimitResponse = await enforceRateLimit({
+      request,
+      identifier: 'forum-threads:create',
+      userId: user.id,
+      ipLimit: { limit: 10, window: 300 },
+      userLimit: { limit: 5, window: 300 },
+      metadata: { categoryId },
+    });
+
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     const thread = await forumService.createThread(categoryId, title, content, user.id);

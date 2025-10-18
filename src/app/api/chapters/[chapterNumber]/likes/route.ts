@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
+import { enforceRateLimit } from '@/lib/rate-limit';
 
 export async function POST(
   request: Request,
@@ -44,6 +45,19 @@ export async function POST(
         { error: 'Novel ID is required' },
         { status: 400 }
       );
+    }
+
+    const rateLimitResponse = await enforceRateLimit({
+      request,
+      identifier: 'chapter-likes:toggle',
+      userId: user.id,
+      ipLimit: { limit: 30, window: 60 },
+      userLimit: { limit: 15, window: 60 },
+      metadata: { chapterNumber, novelId },
+    });
+
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     // Get the chapter to get its ID and novel ID
