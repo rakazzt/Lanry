@@ -106,7 +106,10 @@ export interface ChapterComment {
   content: string;
   profile_id: string;
   profile: {
-    username: string;
+    id?: string;
+    username: string | null;
+    avatar_url?: string | null;
+    role?: 'USER' | 'AUTHOR' | 'TRANSLATOR' | 'ADMIN' | 'SUPER_ADMIN';
   };
 }
 

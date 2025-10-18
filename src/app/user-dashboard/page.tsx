@@ -10,6 +10,7 @@ import StatusSection from '@/app/user-dashboard/_components/StatusSection';
 import { calculateLevel } from '@/lib/utils';
 import Image from 'next/image';
 import Link from 'next/link';
+import { queryKeys } from '@/lib/queryKeys';
 
 const ReadingHistorySection = lazy(() => 
   import('@/app/user-dashboard/_components/ReadingHistory').catch(() => {
@@ -94,8 +95,12 @@ export default function UserDashboard() {
   const profileId = searchParams.get('id');
 
   // Fetch user profile data
+  const profileQueryKey = profileId
+    ? queryKeys.profile.detail(profileId)
+    : queryKeys.profile.self();
+
   const { data: profile, isLoading: isProfileLoading, error: profileError } = useQuery({
-    queryKey: ['profile', profileId],
+    queryKey: profileQueryKey,
     queryFn: async () => {
       const { data: { user } } = await supabase.auth.getUser();
       

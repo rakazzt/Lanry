@@ -3,6 +3,7 @@ import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import supabase from '@/lib/supabaseClient';
 import { calculateStreak, updateStreakInDb } from '@/utils/streakUtils';
+import { queryKeys } from '@/lib/queryKeys';
 
 interface UserProfile {
   username: string;
@@ -21,7 +22,7 @@ export function useStreak(userId: string | null, checkStreak: boolean = false) {
 
   // Query for user profile including streak data
   const { data: userProfile } = useQuery<UserProfile | null>({
-    queryKey: ['profile', userId],
+    queryKey: queryKeys.profile.detail(userId ?? 'anonymous'),
     queryFn: async () => {
       if (!userId) return null;
       
@@ -53,8 +54,8 @@ export function useStreak(userId: string | null, checkStreak: boolean = false) {
       return await updateStreakInDb(supabase, userId, newStreak);
     },
     onSuccess: (data) => {
-      if (data) {
-        queryClient.setQueryData(['profile', userId], data);
+      if (data && userId) {
+        queryClient.setQueryData(queryKeys.profile.detail(userId), data);
         // Only show toast on significant streak updates
         if (data.current_streak > (userProfile?.current_streak || 0)) {
           toast.success(`Streak updated! Current streak: ${data.current_streak} days`);

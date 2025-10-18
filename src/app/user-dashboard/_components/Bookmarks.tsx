@@ -4,6 +4,7 @@ import { Icon } from '@iconify/react';
 import Link from 'next/link';
 import { useEffect } from 'react';
 import Image from 'next/image';
+import { queryKeys } from '@/lib/queryKeys';
 
 interface Novel {
   id: string;
@@ -54,9 +55,13 @@ const Bookmarks = ({ userId, isOwnProfile = false }: BookmarksProps) => {
 
   // Add auth state listener
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_IN') {
-        queryClient.invalidateQueries({ queryKey: ['bookmarks'] });
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_IN' && session?.user?.id) {
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.bookmarks.forUser(session.user.id),
+        });
       }
     });
 
@@ -65,8 +70,10 @@ const Bookmarks = ({ userId, isOwnProfile = false }: BookmarksProps) => {
     };
   }, [queryClient]);
 
+  const bookmarksQueryKey = queryKeys.bookmarks.forUser(userId ?? 'anonymous');
+
   const { data: bookmarks, isLoading, error } = useQuery({
-    queryKey: ['bookmarks', userId],
+    queryKey: bookmarksQueryKey,
     queryFn: () => fetchBookmarks(userId),
     staleTime: 5 * 60 * 1000,
     retry: 2,
@@ -85,7 +92,9 @@ const Bookmarks = ({ userId, isOwnProfile = false }: BookmarksProps) => {
       if (error) throw error;
     },
     onSuccess: (_data: void, bookmarkId: string) => {
-      queryClient.setQueryData(['bookmarks'], (old: Bookmark[] = []) =>
+      if (!userId) return;
+
+      queryClient.setQueryData(queryKeys.bookmarks.forUser(userId), (old: Bookmark[] = []) =>
         old.filter((bookmark) => bookmark.id !== bookmarkId)
       );
     },
