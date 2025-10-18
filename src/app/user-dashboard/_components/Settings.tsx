@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { Icon } from '@iconify/react';
 import { uploadImage } from '@/services/uploadService';
+import { queryKeys } from '@/lib/queryKeys';
 
 const fetchProfile = async (): Promise<UserProfile> => {
   const { data: { user } } = await supabase.auth.getUser();
@@ -34,7 +35,7 @@ const Settings = ({ profile }: SettingsProps) => {
   const router = useRouter();
 
   const { isLoading, data } = useQuery({
-    queryKey: ['profile'],
+    queryKey: queryKeys.profile.self(),
     queryFn: fetchProfile,
   });
 
@@ -97,7 +98,7 @@ const Settings = ({ profile }: SettingsProps) => {
         setAvatarPreview(newAvatarUrl);
       }
       
-      queryClient.invalidateQueries({ queryKey: ['profile'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.profile.self() });
       alert('Settings saved successfully!');
       setAvatarFile(null);
     },

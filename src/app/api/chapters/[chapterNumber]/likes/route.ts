@@ -2,6 +2,28 @@ import { NextResponse } from 'next/server';
 import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
+import { revalidateTag } from 'next/cache';
+import { cacheTags } from '@/lib/cacheTags';
+import { queryKeys } from '@/lib/queryKeys';
+
+const revalidateChapterLikes = (novelId: string, chapterNumber: number) => {
+  const tags = [
+    cacheTags.novels.all(),
+    cacheTags.novels.detail(novelId),
+    cacheTags.novels.chapters(novelId),
+    cacheTags.chapters.detail(novelId, chapterNumber),
+  ];
+
+  tags.forEach((tag) => revalidateTag(tag));
+
+  return tags;
+};
+
+const buildInvalidateKeys = (novelId: string, chapterNumber: number) => [
+  queryKeys.novels.detail(novelId),
+  queryKeys.novels.chapters(novelId),
+  queryKeys.chapters.detail(novelId, chapterNumber),
+];
 
 export async function POST(
   request: Request,
@@ -91,9 +113,17 @@ export async function POST(
         select: { likeCount: true }
       });
 
+      const likeCount = updatedChapter?.likeCount || 0;
+      const tags = revalidateChapterLikes(novelId, chapterNumber);
+      const invalidateKeys = buildInvalidateKeys(novelId, chapterNumber);
+
       return NextResponse.json({ 
-        likeCount: updatedChapter?.likeCount || 0,
-        isLiked: false
+        likeCount,
+        isLiked: false,
+        invalidate: {
+          tags,
+          queryKeys: invalidateKeys,
+        },
       });
     } else {
       // Create new like
@@ -118,9 +148,17 @@ export async function POST(
         select: { likeCount: true }
       });
 
+      const likeCount = updatedChapter?.likeCount || 0;
+      const tags = revalidateChapterLikes(novelId, chapterNumber);
+      const invalidateKeys = buildInvalidateKeys(novelId, chapterNumber);
+
       return NextResponse.json({ 
-        likeCount: updatedChapter?.likeCount || 0,
-        isLiked: true
+        likeCount,
+        isLiked: true,
+        invalidate: {
+          tags,
+          queryKeys: invalidateKeys,
+        },
       });
     }
   } catch (error) {

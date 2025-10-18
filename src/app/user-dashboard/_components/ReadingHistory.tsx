@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { formatRelativeDate } from '@/lib/utils';
 import { Icon } from '@iconify/react';
 import Image from 'next/image';
+import { queryKeys } from '@/lib/queryKeys';
 
 // Update the fetch function to handle undefined userId
 const fetchReadingHistory = async (userId: string | undefined) => {
@@ -43,7 +44,7 @@ interface ReadingHistorySectionProps {
 
 const ReadingHistorySection = ({ userId }: ReadingHistorySectionProps) => {
   const { data: history, isLoading, error } = useQuery<ReadingHistory[]>({
-    queryKey: ['readingHistory', userId],
+    queryKey: queryKeys.readingHistory.forUser(userId ?? 'anonymous'),
     queryFn: () => fetchReadingHistory(userId),
     staleTime: 1000 * 60 * 5,
     enabled: !!userId,

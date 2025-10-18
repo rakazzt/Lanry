@@ -1,65 +1,154 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import supabase from '@/lib/supabaseClient';
 import type { ChapterComment, CommentsByParagraph } from '@/types/database';
-import { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js';
-import { generateUUID } from '@/lib/utils';
+import { queryKeys } from '@/lib/queryKeys';
 
-// Type for our comment data
-interface DatabaseComment {
-  id: string;
-  created_at: string;
-  updated_at: string;
-  chapter_number: number;
-  paragraph_id: string;
-  content: string;
-  profile_id: string;
-  profile?: {
-    username: string;
-    avatar_url: string;
-    role: 'USER' | 'AUTHOR' | 'TRANSLATOR' | 'ADMIN' | 'SUPER_ADMIN';
+type CommentMutationResponse = {
+  comment?: ChapterComment;
+  commentId?: string;
+  invalidate?: {
+    tags: string[];
+    queryKeys: unknown[][];
   };
+};
+
+const normalizeComment = (comment: ChapterComment): ChapterComment => ({
+  ...comment,
+  profile: {
+    id: comment.profile?.id,
+    username: comment.profile?.username ?? 'Anonymous',
+    avatar_url: comment.profile?.avatar_url ?? null,
+    role: comment.profile?.role ?? 'USER',
+  },
+});
+
+const groupByParagraph = (comments: ChapterComment[]): CommentsByParagraph => {
+  return comments.reduce<CommentsByParagraph>((acc, comment) => {
+    const key = comment.paragraph_id;
+    if (!acc[key]) {
+      acc[key] = [];
+    }
+    acc[key].push(normalizeComment(comment));
+    return acc;
+  }, {});
+};
+
+const fetchChapterComments = async (
+  novelId: string,
+  chapterNumber: number,
+): Promise<CommentsByParagraph> => {
+  const response = await fetch(
+    `/api/chapters/${chapterNumber}/comments?novelId=${encodeURIComponent(novelId)}`,
+    {
+      credentials: 'include',
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error('Failed to fetch comments');
+  }
+
+  const data: ChapterComment[] = await response.json();
+  return groupByParagraph(data);
+};
+
+const postComment = async (
+  novelId: string,
+  chapterNumber: number,
+  payload: { paragraphId: string; content: string },
+): Promise<CommentMutationResponse> => {
+  const response = await fetch(`/api/chapters/${chapterNumber}/comments`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      novelId,
+      paragraphId: payload.paragraphId,
+      content: payload.content,
+    }),
+  });
+
+  if (!response.ok) {
+    const errorBody = await response.json().catch(() => ({}));
+    throw new Error(errorBody?.error ?? 'Failed to create comment');
+  }
+
+  return response.json();
+};
+
+const deleteCommentRequest = async (
+  chapterNumber: number,
+  commentId: string,
+): Promise<CommentMutationResponse> => {
+  const response = await fetch(`/api/chapters/${chapterNumber}/comments`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ commentId }),
+  });
+
+  if (!response.ok) {
+    const errorBody = await response.json().catch(() => ({}));
+    throw new Error(errorBody?.error ?? 'Failed to delete comment');
+  }
+
+  return response.json();
+};
+
+interface AddCommentVariables {
+  paragraphId: string;
+  content: string;
+}
+
+interface OptimisticAddContext {
+  previous?: CommentsByParagraph;
+  optimisticId: string;
+  paragraphId: string;
+}
+
+interface OptimisticDeleteContext {
+  previous?: CommentsByParagraph;
 }
 
 export function useComments(novelId: string, chapterNumber: number) {
-  const [comments, setComments] = useState<CommentsByParagraph>({});
+  const queryClient = useQueryClient();
   const [userId, setUserId] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [authLoading, setAuthLoading] = useState(true);
 
-  // Simplified auth setup
   useEffect(() => {
     let mounted = true;
 
     const initAuth = async () => {
       try {
-        const { data: { session: supabaseSession } } = await supabase.auth.getSession();
-        
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
         if (mounted) {
-          if (supabaseSession?.user) {
-            setUserId(supabaseSession.user.id);
-          } else {
-            setUserId(null);
-          }
+          setUserId(session?.user?.id ?? null);
         }
       } catch (error) {
         console.error('[Init] Error:', error);
       } finally {
-        if (mounted) setIsLoading(false);
+        if (mounted) setAuthLoading(false);
       }
     };
 
     initAuth();
-    
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (!mounted) return;
 
-      if (event === 'SIGNED_OUT') {
-        setUserId(null);
-      } else if (session?.user) {
-        setUserId(session.user.id);
-      }
-      setIsLoading(false);
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      setUserId(session?.user?.id ?? null);
+      setAuthLoading(false);
     });
 
     return () => {
@@ -68,181 +157,154 @@ export function useComments(novelId: string, chapterNumber: number) {
     };
   }, []);
 
-  // Comments fetching and real-time updates
-  useEffect(() => {
-    let channel: RealtimeChannel;
+  const commentsQueryKey = queryKeys.comments.forChapter(novelId, chapterNumber);
 
-    const setupRealtimeSubscription = () => {
-      channel = supabase
-        .channel(`novel-${novelId}-chapter-${chapterNumber}-comments`)
-        .on(
-          'postgres_changes' as `postgres_changes`,
-          {
-            event: '*',
-            schema: 'public',
-            table: 'chapter_comments',
-            filter: `novel_id=eq.${novelId},chapter_number=eq.${chapterNumber}`
-          },
-          (payload: RealtimePostgresChangesPayload<DatabaseComment>) => {
-            if (payload.eventType === 'DELETE') return;
-            
-            const newComment = payload.new;
-            if (!newComment) return;
+  const commentsQuery = useQuery<CommentsByParagraph>({
+    queryKey: commentsQueryKey,
+    queryFn: () => fetchChapterComments(novelId, chapterNumber),
+    staleTime: 60 * 1000,
+  });
 
-            setComments((prev) => ({
-              ...prev,
-              [newComment.paragraph_id]: [
-                ...(prev[newComment.paragraph_id] || []),
-                {
-                  ...newComment,
-                  novel_id: novelId,
-                  profile: {
-                    username: newComment.profile?.username ?? 'Anonymous',
-                    avatar_url: newComment.profile?.avatar_url,
-                    role: newComment.profile?.role ?? 'USER'
-                  }
-                } as ChapterComment
-              ]
-            }));
-          }
-        )
-        .subscribe();
-    };
-
-    const fetchComments = async () => {
-      const { data, error } = await supabase
-        .from('chapter_comments')
-        .select(`
-          *,
-          profile:profiles (
-            username,
-            avatar_url,
-            role
-          )
-        `)
-        .eq('novel_id', novelId)
-        .eq('chapter_number', chapterNumber)
-        .order('created_at', { ascending: true });
-
-      if (error) {
-        console.error('Error fetching comments:', error);
-        return;
+  const addCommentMutation = useMutation<CommentMutationResponse, Error, AddCommentVariables, OptimisticAddContext>({
+    mutationFn: ({ paragraphId, content }) =>
+      postComment(novelId, chapterNumber, { paragraphId, content }),
+    onMutate: async ({ paragraphId, content }) => {
+      if (!userId) {
+        throw new Error('Not authenticated');
       }
 
-      // Group comments by paragraph with profile handling
-      const grouped = data.reduce((acc, comment) => {
-        if (!acc[comment.paragraph_id]) {
-          acc[comment.paragraph_id] = [];
-        }
-        // Ensure each comment has a valid profile
-        const processedComment = {
-          ...comment,
-          profile: {
-            username: comment.profile?.username ?? 'Anonymous',
-            avatar_url: comment.profile?.avatar_url,
-            role: comment.profile?.role ?? 'USER'
-          }
-        } as ChapterComment;
-        
-        acc[comment.paragraph_id].push(processedComment);
-        return acc;
-      }, {} as CommentsByParagraph);
+      await queryClient.cancelQueries({ queryKey: commentsQueryKey });
 
-      setComments(grouped);
-    };
+      const previous = queryClient.getQueryData<CommentsByParagraph>(commentsQueryKey);
 
-    fetchComments();
-    setupRealtimeSubscription();
-
-    return () => {
-      if (channel) {
-        supabase.removeChannel(channel);
-      }
-    };
-  }, [novelId, chapterNumber]);
-
-  const addComment = async (paragraphId: string, content: string) => {
-    if (!userId) return;
-
-    try {
-      const newComment = {
-        id: generateUUID(),
+      const optimisticId = `optimistic-${Date.now()}`;
+      const optimisticComment: ChapterComment = normalizeComment({
+        id: optimisticId,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
         novel_id: novelId,
         chapter_number: chapterNumber,
         paragraph_id: paragraphId,
-        content: content,
+        content,
         profile_id: userId,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      };
+        profile: {
+          id: userId,
+          username: 'You',
+          avatar_url: null,
+          role: 'USER',
+        },
+      });
 
-      const { data, error } = await supabase
-        .from('chapter_comments')
-        .insert(newComment)
-        .select(`
-          *,
-          profile:profiles (
-            username,
-            avatar_url,
-            role
-          )
-        `)
-        .single();
+      queryClient.setQueryData<CommentsByParagraph>(commentsQueryKey, (prev = {}) => {
+        const existing = prev[paragraphId] ?? [];
+        return {
+          ...prev,
+          [paragraphId]: [...existing, optimisticComment],
+        };
+      });
 
-      if (error) {
-        throw error;
+      return { previous, optimisticId, paragraphId };
+    },
+    onError: (error, _variables, context) => {
+      console.error('Error adding comment:', error);
+      if (context?.previous) {
+        queryClient.setQueryData(commentsQueryKey, context.previous);
+      }
+    },
+    onSuccess: (response, variables, context) => {
+      if (!response?.comment) {
+        return;
       }
 
-      // Update local state with profile handling
-      setComments((prev) => ({
-        ...prev,
-        [paragraphId]: [
-          ...(prev[paragraphId] || []),
-          {
-            ...data,
-            profile: {
-              username: data.profile?.username ?? 'Anonymous',
-              avatar_url: data.profile?.avatar_url,
-              role: data.profile?.role ?? 'USER'
-            }
-          } as ChapterComment
-        ]
-      }));
-    } catch (error) {
-      console.error('Error adding comment:', error);
-      throw error;
+      const comment = normalizeComment(response.comment);
+
+      queryClient.setQueryData<CommentsByParagraph>(commentsQueryKey, (prev = {}) => {
+        const list = prev[variables.paragraphId] ?? [];
+        const filtered = list.filter((item) => item.id !== context?.optimisticId);
+        return {
+          ...prev,
+          [variables.paragraphId]: [...filtered, comment],
+        };
+      });
+
+      if (response.invalidate?.queryKeys) {
+        response.invalidate.queryKeys.forEach((key) => {
+          if (Array.isArray(key)) {
+            queryClient.invalidateQueries({ queryKey: key as unknown[] });
+          }
+        });
+      }
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: commentsQueryKey });
+    },
+  });
+
+  const deleteCommentMutation = useMutation<CommentMutationResponse, Error, string, OptimisticDeleteContext>({
+    mutationFn: (commentId: string) => deleteCommentRequest(chapterNumber, commentId),
+    onMutate: async (commentId: string) => {
+      if (!userId) {
+        throw new Error('Not authenticated');
+      }
+
+      await queryClient.cancelQueries({ queryKey: commentsQueryKey });
+
+      const previous = queryClient.getQueryData<CommentsByParagraph>(commentsQueryKey);
+
+      queryClient.setQueryData<CommentsByParagraph>(commentsQueryKey, (prev = {}) => {
+        const next: CommentsByParagraph = {};
+        Object.entries(prev).forEach(([paragraphId, comments]) => {
+          const filtered = comments.filter((comment) => comment.id !== commentId);
+          if (filtered.length > 0) {
+            next[paragraphId] = filtered;
+          }
+        });
+        return next;
+      });
+
+      return { previous };
+    },
+    onError: (error, _variables, context) => {
+      console.error('Error deleting comment:', error);
+      if (context?.previous) {
+        queryClient.setQueryData(commentsQueryKey, context.previous);
+      }
+    },
+    onSuccess: (response) => {
+      if (response.invalidate?.queryKeys) {
+        response.invalidate.queryKeys.forEach((key) => {
+          if (Array.isArray(key)) {
+            queryClient.invalidateQueries({ queryKey: key as unknown[] });
+          }
+        });
+      }
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: commentsQueryKey });
+    },
+  });
+
+  const addComment = async (paragraphId: string, content: string) => {
+    if (!content.trim()) {
+      return;
     }
+
+    await addCommentMutation.mutateAsync({ paragraphId, content });
   };
 
   const deleteComment = async (commentId: string) => {
-    if (!userId) return;
-
-    try {
-      const { error } = await supabase
-        .from('chapter_comments')
-        .delete()
-        .eq('id', commentId)
-        .eq('profile_id', userId);
-
-      if (error) throw error;
-
-      // Update local state by removing the deleted comment from all paragraphs
-      setComments(prevComments => {
-        const newComments = { ...prevComments };
-        for (const paragraphId in newComments) {
-          newComments[paragraphId] = newComments[paragraphId].filter(
-            comment => comment.id !== commentId
-          );
-        }
-        return newComments;
-      });
-    } catch (error) {
-      console.error('Error deleting comment:', error);
-      throw error;
-    }
+    await deleteCommentMutation.mutateAsync(commentId);
   };
 
-  const isAuthenticated = !!userId;
+  const isAuthenticated = Boolean(userId);
+  const isLoading = commentsQuery.isLoading || authLoading;
 
-  return { comments, addComment, deleteComment, isAuthenticated, isLoading, userId };
-} 
+  return {
+    comments: commentsQuery.data ?? {},
+    addComment,
+    deleteComment,
+    isAuthenticated,
+    isLoading,
+    userId,
+  };
+}

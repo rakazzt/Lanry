@@ -58,6 +58,16 @@ Lanry is a platform where readers can:
    ```
 5. Open [http://localhost:3000](http://localhost:3000)
 
+## Data Consistency & Caching
+
+To keep server-rendered views and client state in sync, the project standardises on:
+
+- **React Query keys** defined in [`src/lib/queryKeys.ts`](src/lib/queryKeys.ts). Use the helpers (e.g. `queryKeys.novels.detail(id)`) when reading or invalidating TanStack Query caches.
+- **Next.js cache tags** centralised in [`src/lib/cacheTags.ts`](src/lib/cacheTags.ts). Server routes and data loaders attach these tags so that calls to `revalidateTag` refresh every dependent page.
+- **Mutation responses** that return an optional `invalidate` payload. Server mutations trigger `revalidateTag` for their tags and provide the matching query keys so client code can invalidate without hard-coding key shapes.
+
+Follow these conventions when introducing new data-fetching code or mutations to ensure cache coherence across ISR and React Query.
+
 ## Contributing
 
 While this is primarily a personal project, bug reports and suggestions are welcome through GitHub issues.
